@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotKeyShortcut = ""
     private var hotKeyError: String?
     private var watcher: FileWatcher?
+    private var watchedPaths: [String] = []
+    private let loadQueue = DispatchQueue(label: "expander.config", qos: .userInitiated)
+    private var loadGeneration = 0
     private var timer: Timer?
     private var trusted = false
     private var secureInput = false
@@ -40,7 +43,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         reload()
-        watch()
 
         engine.frontAppChanged(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -83,19 +85,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return "Expansion on"
     }
 
+    // Loading reads every prompt file, so it runs off the main thread.
     private func reload() {
-        config = ConfigLoader.load(root: root)
+        loadGeneration += 1
+        let generation = loadGeneration
+        let root = root
+        loadQueue.async { [weak self] in
+            let config = ConfigLoader.load(root: root)
+            let index = SearchIndex(config: config)
+            DispatchQueue.main.async {
+                guard let self, generation == self.loadGeneration else { return }
+                self.apply(config, index: index)
+            }
+        }
+    }
+
+    private func apply(_ loaded: LoadedConfig, index: SearchIndex) {
+        config = loaded
         engine.update(config)
         search.setPreviewTheme(config.settings.previewTheme)
-        search.update(index: SearchIndex(config: config))
+        search.update(index: index)
         registerHotKey()
+        watch()
         Log.write(
             "config loaded: \(config.snippets.count) snippets, \(config.prompts.count) prompts, \(config.issues.count) issues"
         )
     }
 
     private func watch() {
-        watcher = FileWatcher(path: root.resolvingSymlinksInPath().path) { [weak self] in self?.reload() }
+        let paths = Array(Set([root.resolvingSymlinksInPath().path] + config.promptFolders.map(\.path))).sorted()
+        guard paths != watchedPaths else { return }
+        watchedPaths = paths
+        watcher = FileWatcher(paths: paths) { [weak self] in self?.reload() }
     }
 
     private func registerHotKey() {
@@ -215,7 +236,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         root = ConfigLoader.defaultRoot()
         Log.write("config folder changed to \(root.path)")
         reload()
-        watch()
     }
 
     @objc private func openAccessibilitySettings() {

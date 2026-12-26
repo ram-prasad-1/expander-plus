@@ -43,10 +43,12 @@ public struct Snippet {
 public struct Prompt {
     public let name: String
     public let url: URL
+    public let group: String
 
-    public init(name: String, url: URL) {
+    public init(name: String, url: URL, group: String = "") {
         self.name = name
         self.url = url
+        self.group = group
     }
 }
 
@@ -73,6 +75,7 @@ public enum ThemeMode: String {
 public struct Settings {
     public var searchShortcut = "ALT+SHIFT+SPACE"
     public var previewTheme = ThemeMode.light
+    public var promptFolders: [String]?
     public var timing = Timing()
     public var appRules: [AppRule] = []
 
@@ -111,6 +114,7 @@ public struct LoadedConfig {
     public var snippets: [Snippet] = []
     public var globalVars: [Variable] = []
     public var prompts: [Prompt] = []
+    public var promptFolders: [URL] = []
     public var issues: [String] = []
 
     public init(root: URL) {

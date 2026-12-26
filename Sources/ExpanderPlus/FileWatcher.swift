@@ -5,7 +5,7 @@ final class FileWatcher {
     private var debounce: DispatchWorkItem?
     private let onChange: () -> Void
 
-    init(path: String, onChange: @escaping () -> Void) {
+    init(paths: [String], onChange: @escaping () -> Void) {
         self.onChange = onChange
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil
@@ -16,7 +16,7 @@ final class FileWatcher {
         }
         let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
         guard let stream = FSEventStreamCreate(
-            nil, callback, &context, [path] as CFArray,
+            nil, callback, &context, paths as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.2, flags
         ) else { return }
         FSEventStreamSetDispatchQueue(stream, .main)

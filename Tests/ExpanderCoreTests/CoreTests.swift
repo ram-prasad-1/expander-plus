@@ -205,6 +205,48 @@ final class ConfigLoaderTests: XCTestCase {
         XCTAssertEqual(config.issues.count, 1)
     }
 
+    func testPromptFoldersNestedOverlappingAndMissing() throws {
+        let fm = FileManager.default
+        let outside = fm.temporaryDirectory.appendingPathComponent("expander-prompts-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: outside) }
+        try fm.createDirectory(at: outside.appendingPathComponent("reviews/db"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside.appendingPathComponent(".hidden"), withIntermediateDirectories: true)
+        try "a".write(to: outside.appendingPathComponent("top.md"), atomically: true, encoding: .utf8)
+        try "b".write(to: outside.appendingPathComponent("reviews/db/migration.md"), atomically: true, encoding: .utf8)
+        try "c".write(to: outside.appendingPathComponent(".hidden/secret.md"), atomically: true, encoding: .utf8)
+        try "d".write(to: outside.appendingPathComponent("reviews/_draft.md"), atomically: true, encoding: .utf8)
+        try "e".write(to: outside.appendingPathComponent("reviews/notes.json"), atomically: true, encoding: .utf8)
+        try fm.createDirectory(at: root.appendingPathComponent("extra"), withIntermediateDirectories: true)
+        try write("extra/local.md", "f")
+        try write("prompts/ignored.md", "g")
+        try write("expander-plus.yml", """
+        prompt_folders:
+          - extra
+          - \(outside.path)
+          - \(outside.path)/reviews
+          - /nowhere/at/all
+        """)
+
+        let config = ConfigLoader.load(root: root)
+        XCTAssertEqual(config.prompts.map(\.name), ["local", "migration", "top"])
+        XCTAssertEqual(config.prompts.map(\.group), ["", "reviews/db", ""])
+        XCTAssertEqual(config.promptFolders.count, 3)
+        XCTAssertEqual(config.issues, ["Prompt folder not found: /nowhere/at/all"])
+
+        let index = SearchIndex(config: config)
+        XCTAssertEqual(index.search("reviews").map(\.title), ["migration"])
+        XCTAssertEqual(index.search("migration").first?.badge, "reviews/db")
+        XCTAssertEqual(index.search("top").first?.badge, "prompt")
+    }
+
+    func testPromptFoldersDefaultToPromptsFolder() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("prompts/nested"), withIntermediateDirectories: true)
+        try write("prompts/nested/deep.md", "x")
+        let config = ConfigLoader.load(root: root)
+        XCTAssertEqual(config.prompts.map(\.group), ["nested"])
+        XCTAssertTrue(config.issues.isEmpty)
+    }
+
     func testThemeDefaultsToLightAndRejectsUnknownValues() throws {
         XCTAssertEqual(ConfigLoader.load(root: root).settings.previewTheme, .light)
         try write("expander-plus.yml", "preview_theme: neon\n")

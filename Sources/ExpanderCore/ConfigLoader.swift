@@ -3,6 +3,7 @@ import Yams
 
 public enum ConfigLoader {
     public static let settingsFileName = "expander-plus.yml"
+    public static let maxPrompts = 5000
 
     public static let folderDefaultsKey = "configFolder"
 
@@ -34,10 +35,39 @@ public enum ConfigLoader {
         for file in files(under: root.appendingPathComponent("match"), extensions: ["yml", "yaml"]) {
             loadMatchFile(file, root: root, into: &config)
         }
-        for file in files(under: root.appendingPathComponent("prompts"), extensions: ["md", "txt"]) {
-            config.prompts.append(Prompt(name: file.deletingPathExtension().lastPathComponent, url: file))
-        }
+        loadPrompts(into: &config)
         return config
+    }
+
+    static func loadPrompts(into config: inout LoadedConfig) {
+        let explicit = config.settings.promptFolders
+        var seen = Set<String>()
+        for entry in explicit ?? ["prompts"] {
+            let expanded = (entry as NSString).expandingTildeInPath
+            let folder = (expanded.hasPrefix("/")
+                ? URL(fileURLWithPath: expanded)
+                : config.root.appendingPathComponent(expanded)).resolvingSymlinksInPath()
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                if explicit != nil { config.issues.append("Prompt folder not found: \(entry)") }
+                continue
+            }
+            config.promptFolders.append(folder)
+            let base = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
+            for file in files(under: folder, extensions: ["md", "txt"]) {
+                let resolved = file.resolvingSymlinksInPath()
+                guard seen.insert(resolved.path).inserted else { continue }
+                guard config.prompts.count < maxPrompts else {
+                    config.issues.append("More than \(maxPrompts) prompt files: the rest are ignored")
+                    return
+                }
+                let parent = resolved.deletingLastPathComponent().path + "/"
+                let group = parent.hasPrefix(base) ? String(parent.dropFirst(base.count).dropLast()) : ""
+                config.prompts.append(
+                    Prompt(name: file.deletingPathExtension().lastPathComponent, url: file, group: group)
+                )
+            }
+        }
     }
 
     static func files(under dir: URL, extensions: Set<String>) -> [URL] {
@@ -66,6 +96,11 @@ public enum ConfigLoader {
         do {
             guard let doc = try parse(url) else { return }
             if let shortcut = string(doc["search_shortcut"]) { config.settings.searchShortcut = shortcut }
+            if let folders = doc["prompt_folders"] as? [Any] {
+                config.settings.promptFolders = folders.compactMap(string)
+            } else if let folder = string(doc["prompt_folders"]) {
+                config.settings.promptFolders = [folder]
+            }
             if let name = string(doc["preview_theme"]) {
                 if let theme = ThemeMode(rawValue: name.lowercased()) {
                     config.settings.previewTheme = theme

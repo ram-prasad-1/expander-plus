@@ -26,9 +26,9 @@ public struct SearchIndex {
                 SearchItem(
                     kind: .prompt(index),
                     title: title,
-                    badge: "prompt",
+                    badge: prompt.group.isEmpty ? "prompt" : prompt.group,
                     preview: SearchIndex.flatten(SearchIndex.plainPreview(content), limit: 400),
-                    keys: [title.lowercased(), "prompt"],
+                    keys: [title.lowercased(), "prompt"] + prompt.group.lowercased().split(separator: "/").map(String.init),
                     body: SearchIndex.flatten(content, limit: 20000).lowercased()
                 )
             )

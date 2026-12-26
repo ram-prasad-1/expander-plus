@@ -12,6 +12,7 @@ if let flag = arguments.firstIndex(of: "--check-config") {
     print("Config folder: \(root.path)")
     print("Snippets: \(config.snippets.count) (\(config.triggerCount) triggers)")
     print("Prompts: \(config.prompts.count)")
+    for folder in config.promptFolders { print("Prompt folder: \(folder.path)") }
     print("Search shortcut: \(config.settings.searchShortcut)")
     for issue in config.issues { print("Issue: \(issue)") }
     exit(0)

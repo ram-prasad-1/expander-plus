@@ -81,6 +81,17 @@ private final class PaneView: NSView {
     }
 }
 
+private final class PreviewTextView: NSTextView {
+    // Copies plain text only, without the padding characters the renderer adds around inline code.
+    override func copy(_ sender: Any?) {
+        let range = selectedRange()
+        guard range.length > 0 else { return }
+        let text = (string as NSString).substring(with: range).replacingOccurrences(of: "\u{202F}", with: "")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
 private final class RowView: NSTableRowView {
     override var isSelected: Bool {
         didSet { needsDisplay = true }
@@ -134,6 +145,7 @@ private final class RowCell: NSView {
         title.cell?.truncatesLastVisibleLine = true
         badge.stringValue = item.badge
         badge.font = Theme.badgeFont
+        badge.lineBreakMode = .byTruncatingHead
         badge.textColor = Theme.text
         hint.stringValue = hintText
         hint.font = Theme.hintFont
@@ -170,7 +182,8 @@ private final class RowCell: NSView {
         var right = bounds.width - RowCell.rightInset
         for label in [hint, badge] where !label.stringValue.isEmpty {
             label.sizeToFit()
-            let size = label.frame.size
+            var size = label.frame.size
+            size.width = min(size.width, 150)
             label.frame = NSRect(x: right - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
             right -= size.width + 6
         }
@@ -195,7 +208,7 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     private let panel: KeyPanel
     private let pane = PaneView()
     private let paneScroll = NSScrollView()
-    private let paneText = NSTextView(usingTextLayoutManager: false)
+    private let paneText = PreviewTextView(usingTextLayoutManager: false)
     private let footer = PaneView()
     private let footerLabel = NSTextField(labelWithString: "")
     private let footerTitle = NSTextField(labelWithString: "")
@@ -275,7 +288,7 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         emptyLabel.textColor = Theme.dim
 
         paneText.isEditable = false
-        paneText.isSelectable = false
+        paneText.isSelectable = true
         paneText.drawsBackground = false
         paneText.textContainer?.replaceLayoutManager(MarkdownRenderer.LayoutManager())
         paneText.textContainerInset = NSSize(width: 19, height: 10)
@@ -404,9 +417,30 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
             }
         }
         paneText.textStorage?.setAttributedString(content)
+        paneText.setSelectedRange(NSRange(location: 0, length: 0))
+        if !showing { focusField() }
         paneText.scroll(.zero)
         layout()
         if showing { table.scrollRowToVisible(row) }
+    }
+
+    private func focusField() {
+        guard panel.firstResponder === paneText else { return }
+        panel.makeFirstResponder(field)
+        field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
+    }
+
+    private func copyWholePreview() -> Bool {
+        let row = table.selectedRow
+        let fieldSelection = field.currentEditor()?.selectedRange.length ?? 0
+        guard paneOpen, results.indices.contains(row), paneText.selectedRange().length == 0, fieldSelection == 0 else {
+            return false
+        }
+        let text = fullText?(results[row]) ?? results[row].title
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        footerLabel.stringValue = "Copied the whole text"
+        return true
     }
 
     private func scrollPane(lines: CGFloat) {
@@ -458,7 +492,7 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         footer.isHidden = results.isEmpty
         footer.frame = NSRect(x: 1, y: header + listHeight + paneHeight, width: width - 2, height: footerHeight)
         footerLabel.stringValue = showPane
-            ? "←→ previous / next  ·  ↑↓ scroll  ·  Tab to hide preview"
+            ? "←→ previous / next  ·  ↑↓ scroll  ·  ⌘C copy  ·  Tab to hide"
             : "Tab to show preview"
         footerLabel.frame = NSRect(x: width - 2 - 24 - 350, y: 6, width: 350, height: 15)
         footerTitle.isHidden = !showPane
@@ -497,10 +531,13 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
             move(event.keyCode == 45 ? 1 : -1)
             return true
         }
+        if modifiers == .command, event.keyCode == 8, copyWholePreview() { return true }
         if modifiers == .command, let action = SearchPanelController.editActions[event.keyCode] {
             NSApp.sendAction(action, to: nil, from: self)
             return true
         }
+        // Typing after selecting text in the preview goes back to the search field.
+        if !modifiers.contains(.command), !modifiers.contains(.control) { focusField() }
         return false
     }
 
