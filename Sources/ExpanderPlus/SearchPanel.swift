@@ -105,7 +105,7 @@ private final class RowCell: NSView {
     private let preview = NSTextField(wrappingLabelWithString: "")
     private let badge = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "")
-    private let chevron = NSButton()
+    private let previewButton = NSButton()
     private let onToggle: () -> Void
     private let titleHeight: CGFloat
     private let previewHeight: CGFloat
@@ -138,20 +138,16 @@ private final class RowCell: NSView {
         hint.stringValue = hintText
         hint.font = Theme.hintFont
         hint.textColor = Theme.dim
-        chevron.isBordered = false
-        chevron.imagePosition = .imageOnly
-        chevron.contentTintColor = Theme.dim
-        chevron.refusesFirstResponder = true
-        chevron.toolTip = "Show full text (Tab)"
-        chevron.target = self
-        chevron.action = #selector(toggle)
-        setExpanded(false)
-        for view in [title, preview, badge, hint, chevron] { addSubview(view) }
-    }
-
-    func setExpanded(_ expanded: Bool) {
-        chevron.image = NSImage(systemSymbolName: expanded ? "chevron.up" : "chevron.down", accessibilityDescription: "Preview")?
+        previewButton.isBordered = false
+        previewButton.imagePosition = .imageOnly
+        previewButton.contentTintColor = Theme.dim
+        previewButton.refusesFirstResponder = true
+        previewButton.toolTip = "Preview (Tab)"
+        previewButton.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Preview")?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        previewButton.target = self
+        previewButton.action = #selector(toggle)
+        for view in [title, preview, badge, hint, previewButton] { addSubview(view) }
     }
 
     @objc private func toggle() {
@@ -170,7 +166,7 @@ private final class RowCell: NSView {
             width: RowCell.textWidth,
             height: titleHeight
         )
-        chevron.frame = NSRect(x: bounds.width - 36, y: (bounds.height - 22) / 2, width: 22, height: 22)
+        previewButton.frame = NSRect(x: bounds.width - 36, y: (bounds.height - 22) / 2, width: 22, height: 22)
         var right = bounds.width - RowCell.rightInset
         for label in [hint, badge] where !label.stringValue.isEmpty {
             label.sizeToFit()
@@ -409,9 +405,6 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         }
         paneText.textStorage?.setAttributedString(content)
         paneText.scroll(.zero)
-        table.enumerateAvailableRowViews { rowView, index in
-            (rowView.view(atColumn: 0) as? RowCell)?.setExpanded(showing && index == row)
-        }
         layout()
         if showing { table.scrollRowToVisible(row) }
     }
@@ -464,14 +457,16 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         paneScroll.frame = NSRect(x: 0, y: 1, width: width - 2, height: max(0, paneHeight - 1))
         footer.isHidden = results.isEmpty
         footer.frame = NSRect(x: 1, y: header + listHeight + paneHeight, width: width - 2, height: footerHeight)
-        footerLabel.stringValue = showPane ? "↑↓ to scroll  ·  Tab to hide preview" : "Tab to show preview"
-        footerLabel.frame = NSRect(x: width - 2 - 24 - 260, y: 6, width: 260, height: 15)
+        footerLabel.stringValue = showPane
+            ? "←→ previous / next  ·  ↑↓ scroll  ·  Tab to hide preview"
+            : "Tab to show preview"
+        footerLabel.frame = NSRect(x: width - 2 - 24 - 350, y: 6, width: 350, height: 15)
         footerTitle.isHidden = !showPane
         if showPane {
             let item = results[table.selectedRow]
             footerTitle.stringValue = item.badge.isEmpty ? item.title : "\(item.badge)  ·  \(item.title)"
         }
-        footerTitle.frame = NSRect(x: 24, y: 6, width: width - 2 - 48 - 270, height: 15)
+        footerTitle.frame = NSRect(x: 24, y: 6, width: width - 2 - 48 - 360, height: 15)
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
@@ -479,6 +474,8 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         switch event.keyCode {
         case 53: hide(); return true
         case 48 where modifiers.isEmpty: togglePane(); return true
+        case 123 where paneOpen && modifiers.isEmpty: move(-1); return true
+        case 124 where paneOpen && modifiers.isEmpty: move(1); return true
         case 125, 126:
             let down: CGFloat = event.keyCode == 125 ? 1 : -1
             if paneOpen { scrollPane(lines: down * 3) } else { move(Int(down)) }
@@ -557,14 +554,12 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let cell = RowCell(
+        RowCell(
             item: results[row],
             hintText: row < 9 ? "⌥\(row + 1)" : "",
             titleHeight: titleHeights[row],
             previewHeight: previewHeights[row],
             onToggle: { [weak self] in self?.togglePane(row: row) }
         )
-        cell.setExpanded(paneOpen && row == tableView.selectedRow)
-        return cell
     }
 }
