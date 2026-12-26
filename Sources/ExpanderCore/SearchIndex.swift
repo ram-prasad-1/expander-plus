@@ -53,12 +53,19 @@ public struct SearchIndex {
     }
 
     // Drops frontmatter, a leading heading, rules and fences, and strips block markers.
+    public static func withoutFrontmatter(_ markdown: String) -> String {
+        var lines = markdown.components(separatedBy: "\n")
+        let trimmed = lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let first = trimmed.firstIndex(where: { !$0.isEmpty }), trimmed[first] == "---",
+              let end = trimmed[(first + 1)...].firstIndex(where: { $0 == "---" || $0 == "..." })
+        else { return markdown }
+        lines.removeSubrange(...end)
+        return lines.joined(separator: "\n")
+    }
+
     public static func plainPreview(_ markdown: String) -> String {
-        var lines = markdown.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
-        if let first = lines.firstIndex(where: { !$0.isEmpty }), lines[first] == "---",
-           let end = lines[(first + 1)...].firstIndex(where: { $0 == "---" || $0 == "..." }) {
-            lines.removeSubrange(...end)
-        }
+        var lines = withoutFrontmatter(markdown).components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
         if let first = lines.firstIndex(where: { !$0.isEmpty }), lines[first].hasPrefix("#") {
             lines.removeSubrange(...first)
         }
@@ -68,6 +75,7 @@ public struct SearchIndex {
                 || line.count >= 3 && Set(line.filter { $0 != " " }).isSubset(of: ["*"])
                 || line.count >= 3 && Set(line.filter { $0 != " " }).isSubset(of: ["_"])
                 || line.count >= 3 && Set(line).isSubset(of: ["="])
+                || line.hasPrefix("|") && Set(line).isSubset(of: ["|", "-", ":", " "])
             if line.isEmpty || isRule || line.hasPrefix("```") || line.hasPrefix("~~~") { continue }
             var text = Substring(line)
             while let first = text.first, first == "#" || first == ">" { text = text.dropFirst() }

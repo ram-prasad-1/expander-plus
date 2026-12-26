@@ -185,8 +185,7 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     private static let width: CGFloat = 660
     private static let headerHeight: CGFloat = 64
     private static let maxListHeight: CGFloat = 400
-    private static let maxListHeightWithPane: CGFloat = 230
-    private static let paneLines: CGFloat = 12
+    private static let maxPaneHeight: CGFloat = 460
     private static let footerHeight: CGFloat = 26
     private static let digitKeys: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
     private static let editActions: [UInt16: Selector] = [
@@ -200,9 +199,10 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     private let panel: KeyPanel
     private let pane = PaneView()
     private let paneScroll = NSScrollView()
-    private let paneText = NSTextView()
+    private let paneText = NSTextView(usingTextLayoutManager: false)
     private let footer = PaneView()
     private let footerLabel = NSTextField(labelWithString: "")
+    private let footerTitle = NSTextField(labelWithString: "")
     private var paneOpen = false
     private let root = BackgroundView()
     private let fieldBox = FieldBox()
@@ -280,10 +280,8 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
 
         paneText.isEditable = false
         paneText.isSelectable = false
-        paneText.isRichText = false
         paneText.drawsBackground = false
-        paneText.font = Theme.paneFont
-        paneText.textColor = Theme.text
+        paneText.textContainer?.replaceLayoutManager(MarkdownRenderer.LayoutManager())
         paneText.textContainerInset = NSSize(width: 19, height: 10)
         paneText.isVerticallyResizable = true
         paneText.isHorizontallyResizable = false
@@ -299,7 +297,11 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         footerLabel.font = .systemFont(ofSize: 11.5)
         footerLabel.textColor = Theme.dim
         footerLabel.alignment = .right
+        footerTitle.font = .systemFont(ofSize: 11.5, weight: .medium)
+        footerTitle.textColor = Theme.dim
+        footerTitle.lineBreakMode = .byTruncatingTail
         footer.addSubview(footerLabel)
+        footer.addSubview(footerTitle)
 
         fieldBox.addSubview(field)
         for view in [icon, fieldBox, scroll, emptyLabel, pane, footer] { root.addSubview(view) }
@@ -395,7 +397,17 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     private func updatePane() {
         let row = table.selectedRow
         let showing = paneOpen && results.indices.contains(row)
-        paneText.string = showing ? (fullText?(results[row]) ?? results[row].title) : ""
+        var content = NSAttributedString()
+        if showing {
+            let item = results[row]
+            let text = fullText?(item) ?? item.title
+            if case .prompt = item.kind {
+                content = MarkdownRenderer.render(text)
+            } else {
+                content = MarkdownRenderer.plain(text)
+            }
+        }
+        paneText.textStorage?.setAttributedString(content)
         paneText.scroll(.zero)
         table.enumerateAvailableRowViews { rowView, index in
             (rowView.view(atColumn: 0) as? RowCell)?.setExpanded(showing && index == row)
@@ -421,16 +433,16 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         let header = SearchPanelController.headerHeight
         let showEmpty = results.isEmpty && !field.stringValue.isEmpty
         let showPane = paneOpen && results.indices.contains(table.selectedRow)
-        let listLimit = showPane ? SearchPanelController.maxListHeightWithPane : SearchPanelController.maxListHeight
-        let listHeight = min(results.indices.reduce(0) { $0 + rowHeight($1) }, listLimit)
+        let listHeight = showPane
+            ? 0
+            : min(results.indices.reduce(0) { $0 + rowHeight($1) }, SearchPanelController.maxListHeight)
         let emptyHeight: CGFloat = showEmpty ? 40 : 0
 
         var paneHeight: CGFloat = 0
         if showPane, let container = paneText.textContainer, let manager = paneText.layoutManager {
             paneText.frame.size.width = width - 2
             manager.ensureLayout(for: container)
-            let line = ceil(manager.defaultLineHeight(for: Theme.paneFont))
-            paneHeight = min(manager.usedRect(for: container).height, SearchPanelController.paneLines * line) + 21
+            paneHeight = min(manager.usedRect(for: container).height + 21, SearchPanelController.maxPaneHeight)
         }
         let footerHeight: CGFloat = results.isEmpty ? 0 : SearchPanelController.footerHeight
         let height = header + listHeight + emptyHeight + paneHeight + footerHeight
@@ -443,6 +455,7 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         icon.frame = NSRect(x: 18, y: 17, width: 30, height: 30)
         fieldBox.frame = NSRect(x: 60, y: 9, width: width - 60 - 14, height: 46)
         field.frame = NSRect(x: 12, y: 10, width: fieldBox.frame.width - 24, height: 26)
+        scroll.isHidden = showPane
         scroll.frame = NSRect(x: 1, y: header, width: width - 2, height: listHeight)
         emptyLabel.isHidden = !showEmpty
         emptyLabel.frame = NSRect(x: 24, y: header + 8, width: width - 48, height: 20)
@@ -451,8 +464,14 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         paneScroll.frame = NSRect(x: 0, y: 1, width: width - 2, height: max(0, paneHeight - 1))
         footer.isHidden = results.isEmpty
         footer.frame = NSRect(x: 1, y: header + listHeight + paneHeight, width: width - 2, height: footerHeight)
-        footerLabel.stringValue = showPane ? "Tab to hide preview" : "Tab to show preview"
-        footerLabel.frame = NSRect(x: 24, y: 6, width: width - 2 - 48, height: 15)
+        footerLabel.stringValue = showPane ? "↑↓ to scroll  ·  Tab to hide preview" : "Tab to show preview"
+        footerLabel.frame = NSRect(x: width - 2 - 24 - 260, y: 6, width: 260, height: 15)
+        footerTitle.isHidden = !showPane
+        if showPane {
+            let item = results[table.selectedRow]
+            footerTitle.stringValue = item.badge.isEmpty ? item.title : "\(item.badge)  ·  \(item.title)"
+        }
+        footerTitle.frame = NSRect(x: 24, y: 6, width: width - 2 - 48 - 270, height: 15)
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
@@ -462,10 +481,12 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         case 48 where modifiers.isEmpty: togglePane(); return true
         case 125, 126:
             let down: CGFloat = event.keyCode == 125 ? 1 : -1
-            if modifiers == .option, paneOpen { scrollPane(lines: down * 3) } else { move(Int(down)) }
+            if paneOpen { scrollPane(lines: down * 3) } else { move(Int(down)) }
             return true
-        case 121: move(8); return true
-        case 116: move(-8); return true
+        case 121, 116:
+            let down: CGFloat = event.keyCode == 121 ? 1 : -1
+            if paneOpen { scrollPane(lines: down * 20) } else { move(Int(down) * 8) }
+            return true
         case 36, 76:
             if modifiers == .command { chooseText() } else { choose(row: table.selectedRow) }
             return true
