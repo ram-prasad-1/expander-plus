@@ -7,6 +7,7 @@ public struct SearchItem: Equatable {
     }
 
     public let kind: Kind
+    public let id: String
     public let title: String
     public let badge: String
     public let preview: String
@@ -25,6 +26,7 @@ public struct SearchIndex {
             items.append(
                 SearchItem(
                     kind: .prompt(index),
+                    id: "prompt:" + prompt.url.path,
                     title: title,
                     badge: prompt.group.isEmpty ? "prompt" : prompt.group,
                     preview: SearchIndex.flatten(SearchIndex.plainPreview(content), limit: 400),
@@ -41,6 +43,7 @@ public struct SearchIndex {
             items.append(
                 SearchItem(
                     kind: .snippet(index),
+                    id: "snippet:\(snippet.source):" + (snippet.triggers.first ?? snippet.label ?? String(preview.prefix(60))),
                     title: title,
                     badge: snippet.triggers.first ?? "",
                     preview: "",

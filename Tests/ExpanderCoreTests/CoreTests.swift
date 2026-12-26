@@ -348,6 +348,24 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(SearchIndex.plainPreview("Just text\n---\nmore"), "Just text\nmore")
     }
 
+    func testItemIdentityIsStableAcrossReorderingAndChangesOnRename() {
+        var config = LoadedConfig(root: URL(fileURLWithPath: "/"))
+        config.snippets = [
+            Snippet(triggers: ["afn"], replace: "one", source: "match/js.yml"),
+            Snippet(replace: "two", label: "Labelled", source: "match/js.yml"),
+        ]
+        config.prompts = [Prompt(name: "review", url: URL(fileURLWithPath: "/p/review.md"))]
+        let before = SearchIndex(config: config).items.map(\.id)
+        XCTAssertEqual(before, ["prompt:/p/review.md", "snippet:match/js.yml:afn", "snippet:match/js.yml:Labelled"])
+
+        config.snippets.reverse()
+        config.snippets[1].replace = "edited"
+        XCTAssertEqual(Set(SearchIndex(config: config).items.map(\.id)), Set(before))
+
+        config.prompts = [Prompt(name: "renamed", url: URL(fileURLWithPath: "/p/renamed.md"))]
+        XCTAssertFalse(SearchIndex(config: config).items.map(\.id).contains("prompt:/p/review.md"))
+    }
+
     func testAllTokensMustMatch() {
         XCTAssertTrue(index().search("const zebra").isEmpty)
     }

@@ -72,7 +72,7 @@ enum MarkdownRenderer {
                 // Narrow no-break spaces give the tinted background some side padding.
                 let pad = NSAttributedString(
                     string: "\u{202F}",
-                    attributes: [.font: NSFont.systemFont(ofSize: 11), .backgroundColor: codeFill]
+                    attributes: [.font: NSFont.systemFont(ofSize: 11), .backgroundColor: codeFill, .kern: 3]
                 )
                 paragraph.append(pad)
                 paragraph.append(piece)

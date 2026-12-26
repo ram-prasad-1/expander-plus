@@ -213,6 +213,8 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     private let footerLabel = NSTextField(labelWithString: "")
     private let footerTitle = NSTextField(labelWithString: "")
     private var paneOpen = false
+    private var remembered: (id: String, scrollY: CGFloat)?
+    private var closing = false
     private let root = BackgroundView()
     private let fieldBox = FieldBox()
     private let field = NSTextField()
@@ -337,6 +339,7 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     func show() {
         field.stringValue = ""
         paneOpen = false
+        defer { restoreRemembered() }
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -347,15 +350,55 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         panel.makeFirstResponder(field)
     }
 
-    func hide() {
-        if panel.isVisible { panel.orderOut(nil) }
+    func hide(remember: Bool = true) {
+        guard panel.isVisible, !closing else { return }
+        closing = true
+        defer { closing = false }
+        if remember { rememberIfPreviewing() } else { remembered = nil }
+        panel.orderOut(nil)
     }
 
-    func snapshot(query: String, dark: Bool, pane: Bool, to url: URL) {
+    private func rememberIfPreviewing() {
+        let row = table.selectedRow
+        guard paneOpen, results.indices.contains(row) else {
+            remembered = nil
+            return
+        }
+        remembered = (results[row].id, paneScroll.contentView.bounds.origin.y)
+        Log.write("preview remembered")
+    }
+
+    // Called after the list has been refreshed with an empty query.
+    private func restoreRemembered() {
+        guard let memory = remembered else { return }
+        remembered = nil
+        guard let row = results.firstIndex(where: { $0.id == memory.id }) else {
+            Log.write("remembered preview item not found")
+            return
+        }
+        paneOpen = true
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        updatePane()
+        if let container = paneText.textContainer { paneText.layoutManager?.ensureLayout(for: container) }
+        paneText.sizeToFit()
+        scrollPane(to: memory.scrollY)
+        Log.write("preview restored")
+    }
+
+    func snapshot(query: String, dark: Bool, pane: Bool, reopen: Bool, to url: URL) {
         panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         field.stringValue = query
         paneOpen = pane
         refresh()
+        if reopen {
+            root.layoutSubtreeIfNeeded()
+            scrollPane(lines: 12)
+            rememberIfPreviewing()
+            field.stringValue = ""
+            paneOpen = false
+            refresh()
+            restoreRemembered()
+        }
         root.layoutSubtreeIfNeeded()
         guard let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { return }
         root.cacheDisplay(in: root.bounds, to: bitmap)
@@ -444,10 +487,13 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     }
 
     private func scrollPane(lines: CGFloat) {
+        scrollPane(to: paneScroll.contentView.bounds.origin.y + lines * 15)
+    }
+
+    private func scrollPane(to offset: CGFloat) {
         let clip = paneScroll.contentView
         let limit = max(0, paneText.frame.height - clip.bounds.height)
-        let y = max(0, min(limit, clip.bounds.origin.y + lines * 15))
-        clip.scroll(to: NSPoint(x: 0, y: y))
+        clip.scroll(to: NSPoint(x: 0, y: max(0, min(limit, offset))))
         paneScroll.reflectScrolledClipView(clip)
     }
 
@@ -551,14 +597,14 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     private func choose(row: Int) {
         guard results.indices.contains(row) else { return }
         let item = results[row]
-        hide()
+        hide(remember: false)
         onChoose?(.item(item))
     }
 
     private func chooseText() {
         let text = field.stringValue
         guard !text.isEmpty else { return }
-        hide()
+        hide(remember: false)
         onChoose?(.text(text))
     }
 

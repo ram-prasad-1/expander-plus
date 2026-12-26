@@ -62,6 +62,7 @@ if let flag = arguments.firstIndex(of: "--snapshot-search"), arguments.count > f
         query: arguments[flag + 1],
         dark: arguments[flag + 2] == "dark",
         pane: arguments.contains("--pane"),
+        reopen: arguments.contains("--reopen"),
         to: URL(fileURLWithPath: arguments[flag + 3])
     )
     exit(0)
