@@ -158,6 +158,7 @@ final class ConfigLoaderTests: XCTestCase {
         try write("prompts/disk-cleanup.md", "Clean the disk\n")
         try write("expander-plus.yml", """
         search_shortcut: ALT+SPACE
+        preview_theme: dark
         post_paste_ms: 120
         apps:
           - match: 'com\\.microsoft\\.VSCode'
@@ -182,6 +183,7 @@ final class ConfigLoaderTests: XCTestCase {
         XCTAssertEqual(config.issues.count, 2)
 
         XCTAssertEqual(config.settings.searchShortcut, "ALT+SPACE")
+        XCTAssertEqual(config.settings.previewTheme, .dark)
         XCTAssertEqual(config.settings.timing.postPasteMs, 120)
         XCTAssertEqual(config.settings.timing(bundleID: "com.microsoft.VSCode").backspaceSettleMs, 90)
         XCTAssertEqual(config.settings.timing(bundleID: "com.apple.TextEdit").backspaceSettleMs, 40)
@@ -200,6 +202,14 @@ final class ConfigLoaderTests: XCTestCase {
     func testMissingFolderIsReported() {
         let config = ConfigLoader.load(root: root.appendingPathComponent("nowhere"))
         XCTAssertTrue(config.snippets.isEmpty && config.prompts.isEmpty)
+        XCTAssertEqual(config.issues.count, 1)
+    }
+
+    func testThemeDefaultsToLightAndRejectsUnknownValues() throws {
+        XCTAssertEqual(ConfigLoader.load(root: root).settings.previewTheme, .light)
+        try write("expander-plus.yml", "preview_theme: neon\n")
+        let config = ConfigLoader.load(root: root)
+        XCTAssertEqual(config.settings.previewTheme, .light)
         XCTAssertEqual(config.issues.count, 1)
     }
 

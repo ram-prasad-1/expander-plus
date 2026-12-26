@@ -31,6 +31,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
 
         engine.panelVisible = { [weak self] in self?.search.isVisible ?? false }
+        search.fullText = { [weak self] item in
+            guard let self else { return "" }
+            return fullText(of: item, in: self.config)
+        }
         search.onChoose = { [weak self] choice in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { self?.insert(choice) }
         }
@@ -82,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func reload() {
         config = ConfigLoader.load(root: root)
         engine.update(config)
+        search.setPreviewTheme(config.settings.previewTheme)
         search.update(index: SearchIndex(config: config))
         registerHotKey()
         Log.write(

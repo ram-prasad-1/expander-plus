@@ -66,8 +66,13 @@ public struct AppRule {
     public let overrides: [String: Int]
 }
 
+public enum ThemeMode: String {
+    case light, dark, system
+}
+
 public struct Settings {
     public var searchShortcut = "ALT+SHIFT+SPACE"
+    public var previewTheme = ThemeMode.light
     public var timing = Timing()
     public var appRules: [AppRule] = []
 

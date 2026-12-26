@@ -21,8 +21,8 @@ enum Theme {
 
     static let background = dynamic(0xF5EEDF, 0x1C1C1E)
     static let fieldFill = dynamic(0xFFFAF0, 0x111112)
-    static let text = dynamic(0x2A2620, 0xF2F2F2)
-    static let dim = dynamic(0x8A8272, 0x8D8D92)
+    static let text = dynamic(0x403A30, 0xF2F2F2)
+    static let dim = dynamic(0x766E5F, 0x8D8D92)
     static let selection = dynamic(0xD9E4F1, 0x36567C)
     static let accent = dynamic(0x3F6EA5, 0x4A7DB8)
     static let border = dynamic(0xD8CDB6, 0x3A3A3D)
@@ -31,6 +31,7 @@ enum Theme {
     static let badgeFont = NSFont.boldSystemFont(ofSize: 14)
     static let hintFont = NSFont.systemFont(ofSize: 13)
     static let previewFont = NSFont.systemFont(ofSize: 12.5)
+    static let paneFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
 }
 
 final class KeyPanel: NSPanel {
@@ -69,6 +70,17 @@ private final class FieldBox: NSView {
     }
 }
 
+private final class PaneView: NSView {
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.background.setFill()
+        bounds.fill()
+        Theme.border.setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
+    }
+}
+
 private final class RowView: NSTableRowView {
     override var isSelected: Bool {
         didSet { needsDisplay = true }
@@ -84,7 +96,7 @@ private final class RowView: NSTableRowView {
 private final class RowCell: NSView {
     static let textX: CGFloat = 24
     static let textWidth: CGFloat = 430
-    static let rightInset: CGFloat = 24
+    static let rightInset: CGFloat = 44
 
     static let previewGap: CGFloat = 3
     static let previewLines = 3
@@ -93,6 +105,8 @@ private final class RowCell: NSView {
     private let preview = NSTextField(wrappingLabelWithString: "")
     private let badge = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "")
+    private let chevron = NSButton()
+    private let onToggle: () -> Void
     private let titleHeight: CGFloat
     private let previewHeight: CGFloat
 
@@ -100,7 +114,8 @@ private final class RowCell: NSView {
         title + (preview > 0 ? preview + previewGap : 0)
     }
 
-    init(item: SearchItem, hintText: String, titleHeight: CGFloat, previewHeight: CGFloat) {
+    init(item: SearchItem, hintText: String, titleHeight: CGFloat, previewHeight: CGFloat, onToggle: @escaping () -> Void) {
+        self.onToggle = onToggle
         self.titleHeight = titleHeight
         self.previewHeight = previewHeight
         super.init(frame: .zero)
@@ -123,7 +138,24 @@ private final class RowCell: NSView {
         hint.stringValue = hintText
         hint.font = Theme.hintFont
         hint.textColor = Theme.dim
-        for view in [title, preview, badge, hint] { addSubview(view) }
+        chevron.isBordered = false
+        chevron.imagePosition = .imageOnly
+        chevron.contentTintColor = Theme.dim
+        chevron.refusesFirstResponder = true
+        chevron.toolTip = "Show full text (Tab)"
+        chevron.target = self
+        chevron.action = #selector(toggle)
+        setExpanded(false)
+        for view in [title, preview, badge, hint, chevron] { addSubview(view) }
+    }
+
+    func setExpanded(_ expanded: Bool) {
+        chevron.image = NSImage(systemSymbolName: expanded ? "chevron.up" : "chevron.down", accessibilityDescription: "Preview")?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+    }
+
+    @objc private func toggle() {
+        onToggle()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -138,6 +170,7 @@ private final class RowCell: NSView {
             width: RowCell.textWidth,
             height: titleHeight
         )
+        chevron.frame = NSRect(x: bounds.width - 36, y: (bounds.height - 22) / 2, width: 22, height: 22)
         var right = bounds.width - RowCell.rightInset
         for label in [hint, badge] where !label.stringValue.isEmpty {
             label.sizeToFit()
@@ -152,6 +185,9 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     private static let width: CGFloat = 660
     private static let headerHeight: CGFloat = 64
     private static let maxListHeight: CGFloat = 400
+    private static let maxListHeightWithPane: CGFloat = 230
+    private static let paneLines: CGFloat = 12
+    private static let footerHeight: CGFloat = 26
     private static let digitKeys: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
     private static let editActions: [UInt16: Selector] = [
         9: #selector(NSText.paste(_:)), 8: #selector(NSText.copy(_:)),
@@ -159,8 +195,15 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     ]
 
     var onChoose: ((Choice) -> Void)?
+    var fullText: ((SearchItem) -> String)?
 
     private let panel: KeyPanel
+    private let pane = PaneView()
+    private let paneScroll = NSScrollView()
+    private let paneText = NSTextView()
+    private let footer = PaneView()
+    private let footerLabel = NSTextField(labelWithString: "")
+    private var paneOpen = false
     private let root = BackgroundView()
     private let fieldBox = FieldBox()
     private let field = NSTextField()
@@ -235,8 +278,40 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         emptyLabel.font = Theme.hintFont
         emptyLabel.textColor = Theme.dim
 
+        paneText.isEditable = false
+        paneText.isSelectable = false
+        paneText.isRichText = false
+        paneText.drawsBackground = false
+        paneText.font = Theme.paneFont
+        paneText.textColor = Theme.text
+        paneText.textContainerInset = NSSize(width: 19, height: 10)
+        paneText.isVerticallyResizable = true
+        paneText.isHorizontallyResizable = false
+        paneText.autoresizingMask = [.width]
+        paneText.textContainer?.widthTracksTextView = true
+        paneText.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        paneScroll.documentView = paneText
+        paneScroll.drawsBackground = false
+        paneScroll.hasVerticalScroller = true
+        paneScroll.autohidesScrollers = true
+        pane.addSubview(paneScroll)
+
+        footerLabel.font = .systemFont(ofSize: 11.5)
+        footerLabel.textColor = Theme.dim
+        footerLabel.alignment = .right
+        footer.addSubview(footerLabel)
+
         fieldBox.addSubview(field)
-        for view in [icon, fieldBox, scroll, emptyLabel] { root.addSubview(view) }
+        for view in [icon, fieldBox, scroll, emptyLabel, pane, footer] { root.addSubview(view) }
+    }
+
+    func setPreviewTheme(_ theme: ThemeMode) {
+        switch theme {
+        case .light: pane.appearance = NSAppearance(named: .aqua)
+        case .dark: pane.appearance = NSAppearance(named: .darkAqua)
+        case .system: pane.appearance = nil
+        }
+        pane.needsDisplay = true
     }
 
     func update(index: SearchIndex) {
@@ -250,6 +325,7 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
 
     func show() {
         field.stringValue = ""
+        paneOpen = false
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -264,9 +340,10 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         if panel.isVisible { panel.orderOut(nil) }
     }
 
-    func snapshot(query: String, dark: Bool, to url: URL) {
+    func snapshot(query: String, dark: Bool, pane: Bool, to url: URL) {
         panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         field.stringValue = query
+        paneOpen = pane
         refresh()
         root.layoutSubtreeIfNeeded()
         guard let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { return }
@@ -302,19 +379,61 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
             table.selectRowIndexes([0], byExtendingSelection: false)
             table.scrollRowToVisible(0)
         }
-        layout(showEmpty: results.isEmpty && !query.isEmpty)
+        updatePane()
+    }
+
+    private func togglePane(row: Int? = nil) {
+        if let row, row != table.selectedRow {
+            paneOpen = true
+            table.selectRowIndexes([row], byExtendingSelection: false)
+        } else {
+            paneOpen.toggle()
+        }
+        updatePane()
+    }
+
+    private func updatePane() {
+        let row = table.selectedRow
+        let showing = paneOpen && results.indices.contains(row)
+        paneText.string = showing ? (fullText?(results[row]) ?? results[row].title) : ""
+        paneText.scroll(.zero)
+        table.enumerateAvailableRowViews { rowView, index in
+            (rowView.view(atColumn: 0) as? RowCell)?.setExpanded(showing && index == row)
+        }
+        layout()
+        if showing { table.scrollRowToVisible(row) }
+    }
+
+    private func scrollPane(lines: CGFloat) {
+        let clip = paneScroll.contentView
+        let limit = max(0, paneText.frame.height - clip.bounds.height)
+        let y = max(0, min(limit, clip.bounds.origin.y + lines * 15))
+        clip.scroll(to: NSPoint(x: 0, y: y))
+        paneScroll.reflectScrolledClipView(clip)
     }
 
     private func rowHeight(_ row: Int) -> CGFloat {
         RowCell.contentHeight(title: titleHeights[row], preview: previewHeights[row]) + 20
     }
 
-    private func layout(showEmpty: Bool) {
+    private func layout() {
         let width = SearchPanelController.width
         let header = SearchPanelController.headerHeight
-        let listHeight = min(results.indices.reduce(0) { $0 + rowHeight($1) }, SearchPanelController.maxListHeight)
+        let showEmpty = results.isEmpty && !field.stringValue.isEmpty
+        let showPane = paneOpen && results.indices.contains(table.selectedRow)
+        let listLimit = showPane ? SearchPanelController.maxListHeightWithPane : SearchPanelController.maxListHeight
+        let listHeight = min(results.indices.reduce(0) { $0 + rowHeight($1) }, listLimit)
         let emptyHeight: CGFloat = showEmpty ? 40 : 0
-        let height = header + listHeight + emptyHeight
+
+        var paneHeight: CGFloat = 0
+        if showPane, let container = paneText.textContainer, let manager = paneText.layoutManager {
+            paneText.frame.size.width = width - 2
+            manager.ensureLayout(for: container)
+            let line = ceil(manager.defaultLineHeight(for: Theme.paneFont))
+            paneHeight = min(manager.usedRect(for: container).height, SearchPanelController.paneLines * line) + 21
+        }
+        let footerHeight: CGFloat = results.isEmpty ? 0 : SearchPanelController.footerHeight
+        let height = header + listHeight + emptyHeight + paneHeight + footerHeight
 
         var frame = panel.frame
         frame.size = NSSize(width: width, height: height)
@@ -327,14 +446,24 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         scroll.frame = NSRect(x: 1, y: header, width: width - 2, height: listHeight)
         emptyLabel.isHidden = !showEmpty
         emptyLabel.frame = NSRect(x: 24, y: header + 8, width: width - 48, height: 20)
+        pane.isHidden = !showPane
+        pane.frame = NSRect(x: 1, y: header + listHeight, width: width - 2, height: paneHeight)
+        paneScroll.frame = NSRect(x: 0, y: 1, width: width - 2, height: max(0, paneHeight - 1))
+        footer.isHidden = results.isEmpty
+        footer.frame = NSRect(x: 1, y: header + listHeight + paneHeight, width: width - 2, height: footerHeight)
+        footerLabel.stringValue = showPane ? "Tab to hide preview" : "Tab to show preview"
+        footerLabel.frame = NSRect(x: 24, y: 6, width: width - 2 - 48, height: 15)
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         switch event.keyCode {
         case 53: hide(); return true
-        case 125: move(1); return true
-        case 126: move(-1); return true
+        case 48 where modifiers.isEmpty: togglePane(); return true
+        case 125, 126:
+            let down: CGFloat = event.keyCode == 125 ? 1 : -1
+            if modifiers == .option, paneOpen { scrollPane(lines: down * 3) } else { move(Int(down)) }
+            return true
         case 121: move(8); return true
         case 116: move(-8); return true
         case 36, 76:
@@ -386,6 +515,10 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
         refresh()
     }
 
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if paneOpen { updatePane() }
+    }
+
     func windowDidResignKey(_ notification: Notification) {
         hide()
     }
@@ -403,11 +536,14 @@ final class SearchPanelController: NSObject, NSTextFieldDelegate, NSTableViewDat
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        RowCell(
+        let cell = RowCell(
             item: results[row],
             hintText: row < 9 ? "⌥\(row + 1)" : "",
             titleHeight: titleHeights[row],
-            previewHeight: previewHeights[row]
+            previewHeight: previewHeights[row],
+            onToggle: { [weak self] in self?.togglePane(row: row) }
         )
+        cell.setExpanded(paneOpen && row == tableView.selectedRow)
+        return cell
     }
 }

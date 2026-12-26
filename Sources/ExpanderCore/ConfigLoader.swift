@@ -66,6 +66,13 @@ public enum ConfigLoader {
         do {
             guard let doc = try parse(url) else { return }
             if let shortcut = string(doc["search_shortcut"]) { config.settings.searchShortcut = shortcut }
+            if let name = string(doc["preview_theme"]) {
+                if let theme = ThemeMode(rawValue: name.lowercased()) {
+                    config.settings.previewTheme = theme
+                } else {
+                    config.issues.append("\(url.lastPathComponent): preview_theme '\(name)' is not light, dark or system")
+                }
+            }
             Settings.apply(ints(doc), to: &config.settings.timing)
             for entry in (doc["apps"] as? [[String: Any]]) ?? [] {
                 guard let pattern = string(entry["match"]) else {

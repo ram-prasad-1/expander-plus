@@ -41,12 +41,26 @@ if let flag = arguments.firstIndex(of: "--login-item"), arguments.count > flag +
 
 let app = NSApplication.shared
 
+func fullText(of item: SearchItem, in config: LoadedConfig) -> String {
+    switch item.kind {
+    case .snippet(let index):
+        return config.snippets.indices.contains(index) ? config.snippets[index].replace : ""
+    case .prompt(let index):
+        guard config.prompts.indices.contains(index) else { return "" }
+        return (try? String(contentsOf: config.prompts[index].url, encoding: .utf8)) ?? ""
+    }
+}
+
 if let flag = arguments.firstIndex(of: "--snapshot-search"), arguments.count > flag + 3 {
     let controller = SearchPanelController()
-    controller.update(index: SearchIndex(config: ConfigLoader.load(root: ConfigLoader.defaultRoot())))
+    let config = ConfigLoader.load(root: ConfigLoader.defaultRoot())
+    controller.fullText = { fullText(of: $0, in: config) }
+    controller.setPreviewTheme(config.settings.previewTheme)
+    controller.update(index: SearchIndex(config: config))
     controller.snapshot(
         query: arguments[flag + 1],
         dark: arguments[flag + 2] == "dark",
+        pane: arguments.contains("--pane"),
         to: URL(fileURLWithPath: arguments[flag + 3])
     )
     exit(0)
